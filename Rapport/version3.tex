@@ -1,0 +1,434 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[french]{babel}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{amsmath}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\captionsetup{font=small,labelfont=bf}
+\setlength{\parskip}{4pt}
+\renewcommand{\arraystretch}{1.1}
+
+\begin{document}
+
+\begin{titlepage}
+\thispagestyle{empty}
+
+% Cadre décoratif
+\begin{tikzpicture}[remember picture, overlay]
+    \draw[line width=1.2pt]
+        ([xshift=0.8cm,yshift=0.8cm]current page.north west)
+        rectangle
+        ([xshift=-0.8cm,yshift=-0.8cm]current page.south east);
+\end{tikzpicture}
+
+\centering
+\vspace*{0.6cm}
+
+% Logo
+\IfFileExists{figures/logo_univ_bejaia.png}
+    {\includegraphics[width=5.5cm]{figures/logo_univ_bejaia.png}}
+    {\fbox{\parbox{5cm}{\centering\vspace{1.2cm}Logo Université de Béjaïa\vspace{1.2cm}}}}
+
+\vspace{0.4cm}
+{\large Ministère de l'Enseignement Supérieur et de la Recherche Scientifique}\\[0.15cm]
+{\large\textbf{Université Abderrahmane Mira -- Béjaïa}}\\[0.35cm]
+{\large Faculté des Sciences Exactes}\\[0.1cm]
+{\large Département d'Informatique}\\[0.6cm]
+
+\rule{0.75\linewidth}{1pt}\\[0.45cm]
+
+{\LARGE\textbf{Projet TP -- Apprentissage Automatique}}\\[0.15cm]
+{\LARGE\textbf{pour les Réseaux}}\\[0.35cm]
+{\Large\textbf{Système de détection d'intrusions (IDS) multi-classes}\\[0.15cm]
+sur le jeu de données CIC-IDS2017}\\[0.45cm]
+
+\rule{0.75\linewidth}{1pt}\\[0.7cm]
+
+{\large\textbf{Travail présenté par :}}\\[0.35cm]
+\begin{center}
+\begin{tabular}{c}
+    \textbf{\large HAMAIDI Yasmine}\\[0.15cm]
+    \textbf{\large BOUNECER Meriem}
+\end{tabular}
+\end{center}
+
+\vfill
+
+{\large Master 1 -- Administration et Sécurité des Réseaux (ASR)}\\[0.2cm]
+{\large Année universitaire 2026--2027}\\[0.5cm]
+
+\vfill
+
+\end{titlepage}
+\pagenumbering{gobble}
+
+\begin{abstract}
+Ce travail construit un système de détection d'intrusions multi-classes sur CIC-IDS2017 \cite{sharafaldin2018} (2\,830\,743 flux, 15 étiquettes initiales). Après suppression des lignes invalides (2\,867 NaN/inf), des 8 colonnes constantes et des doublons (255\,236), le jeu passe à 2\,572\,640 flux et 72 variables. Un découpage par fichier/jour conduit à 1\,534\,768 flux d'apprentissage et 1\,037\,872 flux de test, contenant 8 classes de part et d'autre. Trois algorithmes sont comparés par validation croisée stratifiée à 5 plis : LightGBM \cite{ke2017lightgbm} (F1 macro 0{,}9895), Random Forest (0{,}9725) et régression logistique (0{,}7042). Sur le test réel, le modèle final obtient une exactitude de 0{,}7851 mais un F1 macro de 0{,}0637 et un PR-AUC macro de 0{,}1188 : le découpage par jour prive en effet le test de la majorité des classes d'attaques vues à l'entraînement, et inversement. La comparaison contrôlée avant/après traitement montre que le split aléatoire naïf gonfle le F1 macro à 0{,}8753, confirmant l'importance d'une évaluation temporellement rigoureuse.
+\end{abstract}
+
+\newpage
+\tableofcontents
+\newpage
+\listoffigures
+\newpage
+\listoftables
+\newpage
+
+\clearpage
+\pagenumbering{arabic}
+\setcounter{page}{1}
+
+\section*{Introduction et démarche}
+\addcontentsline{toc}{section}{Introduction et démarche}
+Un système de détection d'intrusions (IDS) analyse le trafic réseau afin de signaler les comportements malveillants. Les IDS à signatures détectent bien les attaques connues, mais pas leurs variantes ; l'apprentissage automatique permet d'apprendre le comportement statistique des flux. L'objectif est ici de construire un IDS multi-classes (trafic normal et plusieurs familles d'attaques) et de l'évaluer avec des critères propres à la sécurité, au-delà de la simple exactitude.
+
+Le jeu de données retenu est \textbf{CIC-IDS2017} \cite{sharafaldin2018} (Canadian Institute for Cybersecurity, université du Nouveau-Brunswick), version \og MachineLearningCSV \fg{} : 8 fichiers CSV correspondant aux jours et demi-journées d'une semaine de capture, décrits par 78 variables de flux (générées par CICFlowMeter) et une étiquette \texttt{Label}.
+
+Les trois points de vigilance du sujet structurent la démarche :
+\begin{itemize}[nosep]
+  \item le \textbf{fort déséquilibre} des classes (de 2\,273\,097 flux normaux à 11 flux Heartbleed) ;
+  \item les \textbf{doublons}, qui provoquent une fuite entre apprentissage et test s'ils ne sont pas traités ;
+  \item les \textbf{scores anormalement parfaits}, qui doivent déclencher une analyse critique plutôt qu'une satisfaction.
+\end{itemize}
+
+Les outils utilisés sont Python (pandas, scikit-learn \cite{pedregosa2011scikit}, imbalanced-learn, LightGBM \cite{ke2017lightgbm}, matplotlib, seaborn) dans un notebook Jupyter. Toutes les graines aléatoires sont fixées à 42 pour la reproductibilité.
+
+\newpage
+\section{Exploration des données}
+
+\subsection{Chargement et composition}
+
+Les 8 fichiers ont été fusionnés (2\,830\,743 lignes, 78 variables numériques, l'étiquette et une colonne \texttt{source\_file} ajoutée). Les étiquettes des attaques Web contenaient un défaut d'encodage, corrigé avant toute analyse. Le tableau~\ref{tab:classes} donne la répartition initiale.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lr}
+\toprule
+Classe & Flux \\
+\midrule
+BENIGN & 2\,273\,097 \\
+DoS Hulk & 231\,073 \\
+PortScan & 158\,930 \\
+DDoS & 128\,027 \\
+DoS GoldenEye & 10\,293 \\
+FTP-Patator & 7\,938 \\
+SSH-Patator & 5\,897 \\
+DoS slowloris & 5\,796 \\
+DoS Slowhttptest & 5\,499 \\
+Bot & 1\,966 \\
+Web Attack -- Brute Force & 1\,507 \\
+Web Attack -- XSS & 652 \\
+Infiltration & 36 \\
+Web Attack -- SQL Injection & 21 \\
+Heartbleed & 11 \\
+\bottomrule
+\end{tabular}
+\caption{Répartition initiale des classes (2\,830\,743 flux).}\label{tab:classes}
+\end{table}
+
+Le trafic normal représente environ 80\,\% des flux. À l'autre extrême, Heartbleed (11 flux) et Infiltration (36 flux) sont très rares.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth, height=7cm]{figures/class_distribution.png}
+\caption{Distribution des classes en échelle logarithmique.}\label{fig:classes}
+\end{figure}
+
+\subsection{Qualité des données}
+
+Un diagnostic a révélé :
+\begin{itemize}[nosep]
+  \item \textbf{2\,867 lignes} avec valeurs infinies ou manquantes dans \texttt{Flow Bytes/s} et \texttt{Flow Packets/s} ;
+  \item \textbf{8 colonnes constantes} (\texttt{Bwd PSH Flags}, \texttt{Bwd URG Flags}, \texttt{Fwd Avg Bytes/Bulk}, etc.) ;
+  \item \textbf{255\,236 doublons} après nettoyage initial.
+\end{itemize}
+
+\subsection{Visualisations}
+
+La matrice de corrélation (figure~\ref{fig:corr}) montre des blocs de variables quasi redondantes (statistiques de longueur de paquets, temps inter-arrivées).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth, height=10cm]{figures/correlation_matrix.png}
+\caption{Corrélations absolues entre variables (échantillon de 100\,000 flux).}\label{fig:corr}
+\end{figure}
+
+Les boîtes à moustaches (figure~\ref{fig:box}) montrent la séparabilité des classes sur les 5 variables les plus corrélées à la présence d'attaque (\texttt{Bwd Packet Length Std}, \texttt{Bwd Packet Length Max}, \texttt{Bwd Packet Length Mean}, \texttt{Avg Bwd Segment Size}, \texttt{Packet Length Std}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\textwidth]{figures/boxplots.png}
+\caption{Distribution des 5 variables clés par présence d'attaque.}\label{fig:box}
+\end{figure}
+
+\section{Prétraitement et gestion du déséquilibre}
+
+\subsection{Nettoyage}
+
+Les valeurs infinies ont été remplacées par \texttt{NaN}, puis les 2\,867 lignes concernées supprimées. Les 8 colonnes constantes ont été retirées : le jeu passe de 80 à 72 colonnes. Enfin, les 255\,236 doublons ont été supprimés \textbf{avant} le découpage apprentissage/test afin d'éviter toute fuite de données. Le jeu final contient \textbf{2\,572\,640 lignes} et \textbf{72 colonnes}.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lrrr}
+\toprule
+Classe & Avant & Après & Perte (\%) \\
+\midrule
+SSH-Patator & 5\,897 & 3\,219 & 45{,}4 \\
+PortScan & 158\,930 & 90\,694 & 42{,}9 \\
+DoS Hulk & 231\,073 & 172\,846 & 25{,}2 \\
+FTP-Patator & 7\,938 & 5\,931 & 25{,}3 \\
+BENIGN & 2\,273\,097 & 2\,146\,899 & 5{,}5 \\
+Bot & 1\,966 & 1\,948 & 0{,}9 \\
+DDoS & 128\,027 & 128\,014 & 0{,}0 \\
+Heartbleed / Infiltration & 47 & 47 & 0{,}0 \\
+\bottomrule
+\end{tabular}
+\caption{Perte de lignes par classe après dédoublonnage (extrait).}\label{tab:perte}
+\end{table}
+
+\subsection{Découpage et encodage}
+
+Les classes sont encodées par LabelEncoder (15 classes, de BENIGN=0 à Web Attack XSS=14). Le découpage est effectué par fichier/jour (afin d'éviter la fuite temporelle) :
+\begin{itemize}[nosep]
+  \item \textbf{Train} : 1\,534\,768 flux, 74 colonnes (72 features + \texttt{Label} + \texttt{Label\_encoded}), 8 classes présentes ;
+  \item \textbf{Test} : 1\,037\,872 flux, 74 colonnes, 8 classes présentes.
+\end{itemize}
+
+Cette séparation par jour implique que les classes d'apprentissage et de test ne coïncident pas toutes (les indices de classes vont de 0 à 14 dans le test, avec des classes vides comme 3, 4, 5, 6, 7, 11).
+
+\subsection{Gestion du déséquilibre}
+
+Les poids de classes calculés avec \texttt{compute\_class\_weight} varient fortement : de \texttt{0.144} pour BENIGN à \texttt{17\,440.5} pour une classe très minoritaire (Heartbleed). Un pipeline intégrant SMOTE \cite{chawla2002smote} et la pondération des classes est utilisé pour éviter toute fuite au sein des plis de validation.
+
+\section{Sélection de variables}
+
+Un Random Forest est utilisé pour classer l'importance des variables et retenir les \textbf{40 variables} les plus informatives (\texttt{Destination Port}, \texttt{Bwd Header Length}, \texttt{Subflow Bwd Bytes}, \texttt{Max Packet Length}, \texttt{Flow IAT Mean}, etc.).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth, height=10cm]{figures/feature_importance.png}
+\caption{Importance des 20 variables les plus informatives (Random Forest).}\label{fig:imp}
+\end{figure}
+
+\section{Comparaison d'algorithmes par validation croisée}\label{sec:modeles}
+
+Trois algorithmes sont comparés par validation croisée stratifiée à 5 plis :
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lcccc}
+\toprule
+Modèle & Accuracy & Précision macro & Rappel macro & F1 macro \\
+\midrule
+LightGBM \cite{ke2017lightgbm} & 0{,}999728 & 0{,}997541 & 0{,}985570 & \textbf{0{,}989471} \\
+Random Forest & 0{,}999490 & 0{,}973092 & 0{,}971969 & 0{,}972529 \\
+Régression logistique & 0{,}955612 & 0{,}598587 & 0{,}973683 & 0{,}704171 \\
+\bottomrule
+\end{tabular}
+\caption{Résultats de la validation croisée (5 plis).}\label{tab:cv}
+\end{table}
+
+\textbf{LightGBM} obtient le meilleur F1 macro (0{,}9895) et est retenu pour l'évaluation finale.
+
+\newpage
+\section{Évaluation orientée sécurité sur le test}
+
+LightGBM est réentraîné sur tout l'ensemble d'apprentissage (temps d'entraînement : 163{,}07~s), puis évalué sur le jeu de test (1\,037\,872 flux). Le temps d'inférence total est de 20{,}47~s, soit environ 0{,}0197~ms par flux.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lc}
+\toprule
+Métrique & LightGBM \\
+\midrule
+Accuracy & 0{,}7851 \\
+Précision macro & 0{,}0574 \\
+Rappel macro & 0{,}0714 \\
+F1 macro & 0{,}0637 \\
+PR-AUC macro & 0{,}1188 \\
+FPR global & 0{,}0002 \\
+Temps d'inférence total & 20{,}47~s \\
+Temps d'inférence par flux & 0{,}019728~ms \\
+\bottomrule
+\end{tabular}
+\caption{Métriques globales sur le test.}\label{tab:test}
+\end{table}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{rrrrr}
+\toprule
+Classe & Précision & Rappel & F1 & Support \\
+\midrule
+0 (BENIGN) & 0{,}80 & 1{,}00 & 0{,}89 & 815\,037 \\
+1 (Bot) & 0{,}00 & 0{,}00 & 0{,}00 & 1\,948 \\
+2 (DDoS) & 0{,}00 & 0{,}00 & 0{,}00 & 128\,014 \\
+9 (Infiltration) & 0{,}00 & 0{,}00 & 0{,}00 & 36 \\
+10 (PortScan) & 0{,}00 & 0{,}00 & 0{,}00 & 90\,694 \\
+12 (Web Attack BF) & 0{,}00 & 0{,}00 & 0{,}00 & 1\,470 \\
+13 (Web Attack SQL) & 0{,}00 & 0{,}00 & 0{,}00 & 21 \\
+14 (Web Attack XSS) & 0{,}00 & 0{,}00 & 0{,}00 & 652 \\
+\midrule
+Macro & 0{,}06 & 0{,}07 & 0{,}06 & 1\,037\,872 \\
+\bottomrule
+\end{tabular}
+\caption{Rapport de classification sur le test (LightGBM, classes présentes).}\label{tab:rapport}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\textwidth, height=10cm]{figures/confusion_matrix.png}
+\caption{Matrice de confusion du modèle final (LightGBM, jeu de test).}\label{fig:conf}
+\end{figure}
+
+\subsection{PR-AUC par classe}
+
+Les classes apprises par le modèle sont uniquement : BENIGN, DoS GoldenEye, DoS Hulk, DoS Slowhttptest, DoS slowloris, FTP-Patator, Heartbleed, SSH-Patator. Les PR-AUC calculées sur le test donnent :
+\begin{itemize}[nosep]
+  \item BENIGN : 0{,}9506 ;
+  \item les autres classes (non présentes ou non prédites dans le test) : 0{,}0000 ;
+  \item \textbf{PR-AUC macro} : 0{,}1188.
+\end{itemize}
+
+\section{Analyse critique}\label{sec:critique}
+
+\subsection{Comparaison avant/après traitement}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lccc}
+\toprule
+Configuration & Accuracy & F1 macro & PR-AUC macro \\
+\midrule
+A -- Naïf (doublons + split aléatoire) & 0{,}998529 & 0{,}875340 & 0{,}907163 \\
+B -- Dédup seule (split aléatoire) & 0{,}998198 & 0{,}853734 & 0{,}907053 \\
+C -- Rigoureux (dédup + split par jour) & 0{,}785132 & 0{,}063660 & 0{,}118824 \\
+\bottomrule
+\end{tabular}
+\caption{Impact du prétraitement et du découpage sur les performances.}\label{tab:avant_apres}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/comparaison_avant_apres.png}
+\caption{Impact du prétraitement sur les performances.}\label{fig:comparaison}
+\end{figure}
+
+\paragraph{Explication.} En configurations A et B, le split aléatoire place des flux quasi identiques des deux côtés, ce qui gonfle artificiellement les scores (F1 macro $\approx 0{,}87$). En configuration C, le split par jour prive le modèle de certaines classes d'attaque pendant l'entraînement (8 classes seulement en train), et le test contient 8 classes dont certaines jamais vues. Le F1 macro chute à 0{,}0637. Ce résultat illustre concrètement la \textbf{limite d'un modèle supervisé face à des classes inconnues} et l'importance d'une évaluation temporellement rigoureuse.
+
+\subsection{Faux positifs et faux négatifs}
+
+Sur 815\,037 flux BENIGN du test, le modèle a un FPR de 0{,}0002 (très faible), mais il classe pratiquement toutes les attaques comme BENIGN en raison du décalage de classes entre train et test. Les attaques présentes dans le test (Bot, DDoS, Infiltration, PortScan, Web Attack) ne sont pas détectées : c'est la conséquence directe du split par jour.
+
+\subsection{Fuite de données}
+
+Précautions prises :
+\begin{itemize}[nosep]
+  \item doublons supprimés avant le découpage ;
+  \item découpage par fichier/jour ;
+  \item \texttt{Label\_orig} et \texttt{source\_file} exclus des variables ;
+  \item normalisation et SMOTE ajustés à l'intérieur des plis par un pipeline ;
+  \item sélection de variables calculée sur l'apprentissage uniquement.
+\end{itemize}
+
+\subsection{Biais du jeu de données}
+
+\begin{itemize}[nosep]
+  \item trafic simulé dans un laboratoire unique \cite{engelen2021troubleshooting} ;
+  \item une semaine de capture ;
+  \item un outil par type d'attaque ;
+  \item chaque famille d'attaque dans un seul fichier, ce qui rend le split par jour problématique pour les attaques ;
+  \item erreurs d'étiquetage documentées ;
+  \item déséquilibre artificiel.
+\end{itemize}
+
+\section{Proposition de déploiement dans un réseau réel}
+
+\subsection{Architecture}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  node distance=1.2cm and 0.8cm,
+  box/.style={rectangle, draw, rounded corners, align=center, minimum height=1.4cm, minimum width=2.4cm, fill=blue!6, font=\small, inner sep=2pt},
+  arr/.style={-{Stealth[length=2.5mm]}, thick}
+]
+  \node[box] (tap) {Miroir de port\\ou TAP réseau};
+  \node[box, right=of tap] (flux) {Extraction de flux\\(CICFlowMeter, Zeek)};
+  \node[box, right=of flux] (file) {File de\\messages};
+  \node[box, below=of file] (ml) {Service d'inférence\\(LightGBM, micro-lots)};
+  \node[box, left=of ml] (sign) {IDS à signatures\\(Suricata, Snort)};
+  \node[box, left=of sign, fill=orange!10] (ano) {Détection d'anomalies\\(Isolation Forest)};
+  \node[box, below=of ml, fill=green!8] (siem) {SIEM\\(Wazuh, ELK)};
+  \node[box, left=of siem, fill=green!8] (ana) {Analyste\\SOC};
+
+  \draw[arr] (tap) -- (flux);
+  \draw[arr] (flux) -- (file);
+  \draw[arr] (file) -- (ml);
+  \draw[arr] (ml) -- (siem);
+  \draw[arr] (siem) -- (ana);
+
+  \draw[arr] (tap.south) |- ++(0,-0.8) -| (sign.north);
+  \draw[arr] (file.south west) -- ++(0,-0.6) -| (ano.north);
+  \draw[arr] (sign.south) |- (siem.west);
+  \draw[arr] (ano.south) |- ++(0,-0.6) -| (siem.west);
+
+  \draw[arr, dashed] (ana.west) -- ++(-1.5,0) |- ++(0, 5.8) -| node[pos=0.35, above, font=\scriptsize, align=center, fill=white, inner sep=2pt]{Retour\\d'expérience} (ml.east);
+\end{tikzpicture}
+\caption{Architecture de déploiement proposée.}\label{fig:archi}
+\end{figure}
+
+\subsection{Contraintes tirées des résultats}
+
+\begin{itemize}[nosep]
+  \item \textbf{Débit} : l'inférence coûte environ 0{,}02~ms par flux en lot, mais le goulot reste l'extraction de flux ; traitement par micro-lots recommandé.
+  \item \textbf{Délai de détection} : un flux n'est analysé qu'à sa terminaison.
+  \item \textbf{Seuil à deux niveaux} : alerte prioritaire au-dessus d'un seuil haut, file de faible priorité sinon.
+  \item \textbf{Précision réelle plus basse} : dans un réseau où 99{,}9\,\% du trafic est normal, la proportion de vraies alertes sera faible.
+\end{itemize}
+
+\subsection{Dérive et adaptation au site}
+
+La chute du F1 macro entre les configurations A/B (split aléatoire) et C (split par jour) montre qu'un modèle entraîné sur un trafic normal donné ne se transpose pas tel quel à un autre. Il faut :
+\begin{enumerate}[nosep]
+  \item une phase d'apprentissage/réétalonnage sur le trafic normal du site avant mise en production ;
+  \item une surveillance continue du taux d'alertes et du FPR ;
+  \item un réentraînement périodique intégrant les retours des analystes.
+\end{enumerate}
+
+\subsection{Limites et risques}
+
+\begin{itemize}[nosep]
+  \item Trafic chiffré : statistiques de flux exploitables, contenu inaccessible.
+  \item Attaques adverses : un attaquant peut modifier ses flux pour passer sous le seuil.
+  \item Confidentialité : métadonnées de flux sensibles.
+  \item Supervision humaine : l'IDS aide l'analyste, il ne le remplace pas.
+\end{itemize}
+
+\section*{Conclusion}
+\addcontentsline{toc}{section}{Conclusion}
+
+Ce projet a construit un IDS multi-classes sur CIC-IDS2017 en traitant les trois points de vigilance du sujet. Le dédoublonnage (255\,236 lignes supprimées) et le découpage par jour limitent les fuites de données. LightGBM obtient le meilleur F1 macro en validation croisée (0{,}9895), devant Random Forest (0{,}9725) et la régression logistique (0{,}7042). L'évaluation sur le test réel révèle toutefois une chute spectaculaire (F1 macro 0{,}0637) lorsque le découpage par jour prive le modèle de classes d'attaque, ce qui illustre les limites d'un modèle supervisé face à des classes inconnues et l'importance d'une validation temporellement rigoureuse. Les perspectives sont : validation sur CSE-CIC-IDS2018, découpage temporel glissant, détecteur d'anomalies pour les attaques zero-day, et mesure complète de la chaîne de déploiement.
+
+%------------------------------------------------------------------
+% Bibliographie BibTeX
+%------------------------------------------------------------------
+\newpage
+\addcontentsline{toc}{section}{Références}
+\bibliographystyle{plain}
+\bibliography{bib}  
+
+\end{document}
