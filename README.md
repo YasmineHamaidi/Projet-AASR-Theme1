@@ -41,7 +41,8 @@ On a comparé 3 algorithmes : LightGBM, Random Forest et Régression logistique.
 
 1. Télécharger le dataset CIC-IDS2017 ici :  
    https://www.unb.ca/cic/datasets/ids-2017.html
-2. Mettre les fichiers CSV dans un dossier `archive/` à côté du notebook (ou mettre `archive.zip`)
-3. Installer les bibliothèques :
+2. Mettre les fichiers CSV dans un dossier `archive/` à côté du notebook
+3. Créer un dossier figures à côté du notebook 
+4. Installer les bibliothèques :
    ```bash
    pip install pandas numpy scikit-learn imbalanced-learn lightgbm matplotlib seaborn
